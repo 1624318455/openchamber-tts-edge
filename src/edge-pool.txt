@@ -1,0 +1,202 @@
+// edge-tts pool worker — one long-lived websocket, many utterances (Node >= 22).
+// Protocol (line-delimited JSON on stdin/stdout):
+//   in  {id, op:'warm'} | {id, text, voice, outPath, rate?, pitch?, volume?}
+//   out {id, ok:true, path, bytes, ttfb, total, retries} | {id, ok:false, error}
+// A dead socket is dropped and re-opened on the next utterance; a failed
+// attempt retries once (same budget as the stock worker). stdin EOF (host
+// gone) closes the socket and exits, so no orphan outlives the host.
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const TRUSTED_CLIENT_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
+const CHROMIUM_FULL_VERSION = '143.0.3650.75';
+const WSS_BASE = 'wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1';
+const CRLF = String.fromCharCode(13, 10);
+const LF = String.fromCharCode(10);
+const WINDOWS_FILE_TIME_EPOCH = 11644473600n;
+const ATTEMPT_TIMEOUT_MS = 20000;
+const OPEN_TIMEOUT_MS = 15000;
+const IDLE_CLOSE_MS = 300000;
+function generateSecMsGecToken() {
+  const ticks = BigInt(Math.floor(Date.now() / 1000) + Number(WINDOWS_FILE_TIME_EPOCH)) * 10000000n;
+  const roundedTicks = ticks - (ticks % 3000000000n);
+  const hash = crypto.createHash('sha256');
+  hash.update(String(roundedTicks) + TRUSTED_CLIENT_TOKEN, 'ascii');
+  return hash.digest('hex').toUpperCase();
+}
+function xmlEscape(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+function isHardWorkerError(msg) {
+  return /40[013]|1007|unsupported voice|empty text/i.test(String(msg || ''));
+}
+function send(obj) {
+  try { process.stdout.write(JSON.stringify(obj) + LF); } catch (e) { /* host gone */ }
+}
+let ws = null;
+let idleTimer = null;
+let connectCount = 0;
+function armIdle() {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(function () { closeSocket(); }, IDLE_CLOSE_MS);
+  if (idleTimer.unref) idleTimer.unref();
+}
+function closeSocket() {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+  const old = ws;
+  ws = null;
+  if (!old) return;
+  try { old.onopen = null; old.onclose = null; old.onerror = null; old.onmessage = null; } catch (e) {}
+  try { old.close(); } catch (e) {}
+}
+function connect() {
+  return new Promise(function (resolve, reject) {
+    const url = WSS_BASE + '?Ocp-Apim-Subscription-Key=' + TRUSTED_CLIENT_TOKEN + '&Sec-MS-GEC=' + generateSecMsGecToken() + '&Sec-MS-GEC-Version=1-' + CHROMIUM_FULL_VERSION + '&ConnectionId=' + crypto.randomBytes(16).toString('hex');
+    const socket = new WebSocket(url, { headers: {
+      'Pragma': 'no-cache',
+      'Cache-Control': 'no-cache',
+      'Origin': 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0',
+      'Accept-Encoding': 'gzip, deflate, br, zstd',
+      'Accept-Language': 'en-US,en;q=0.9'
+    } });
+    socket.binaryType = 'arraybuffer';
+    let settled = false;
+    const timer = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      try { socket.close(); } catch (e) {}
+      reject('ws open timeout after ' + OPEN_TIMEOUT_MS + 'ms');
+    }, OPEN_TIMEOUT_MS);
+    socket.onopen = function () {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.onopen = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      connectCount++;
+      resolve(socket);
+    };
+    socket.onerror = function (e) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject('ws open error (' + ((e && e.type) || 'error') + ')');
+    };
+    socket.onclose = function (e) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject('ws closed during open code=' + (e && e.code));
+    };
+  });
+}
+async function ensureSocket() {
+  if (ws && ws.readyState === 1) return ws;
+  closeSocket();
+  ws = await connect();
+  armIdle();
+  return ws;
+}
+function speakOnce(socket, req) {
+  return new Promise(function (resolve, reject) {
+    const chunks = [];
+    let settled = false;
+    let first = 0;
+    const t0 = Date.now();
+    const timer = setTimeout(function () {
+      finish('timeout after ' + ATTEMPT_TIMEOUT_MS + 'ms without turn.end (endpoint slow or blocked)');
+    }, ATTEMPT_TIMEOUT_MS);
+    function finish(err) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      if (err) reject(err);
+      else resolve({ buf: Buffer.concat(chunks), ttfb: first ? first - t0 : -1, total: Date.now() - t0 });
+    }
+    socket.onmessage = function (event) {
+      if (settled) return;
+      const data = event.data;
+      if (typeof data === 'string') {
+        if (data.indexOf('Path:turn.end') >= 0) finish(null);
+        return;
+      }
+      const raw = Buffer.from(data);
+      const marker = Buffer.from('Path:audio' + CRLF);
+      const idx = raw.indexOf(marker);
+      const body = idx >= 0 ? raw.subarray(idx + marker.length) : raw;
+      if (body.length > 0) {
+        if (!first) first = Date.now();
+        chunks.push(body);
+      }
+    };
+    socket.onerror = function (e) { finish('websocket error (' + ((e && e.type) || 'error') + ')'); };
+    socket.onclose = function (e) { finish('closed code=' + (e && e.code) + ' reason=' + String((e && e.reason) || '').slice(0, 120)); };
+    const voice = String(req.voice || 'zh-CN-XiaoxuanNeural');
+    const parts = voice.split('-');
+    const lang = parts.length >= 2 ? parts[0] + '-' + parts[1] : 'zh-CN';
+    const speechConfig = { context: { synthesis: { audio: { metadataoptions: { sentenceBoundaryEnabled: 'false', wordBoundaryEnabled: 'true' }, outputFormat: 'audio-24khz-48kbitrate-mono-mp3' } } } };
+    const ssml = '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="' + lang + '"><voice name="' + xmlEscape(voice) + '"><prosody rate="' + xmlEscape(String(req.rate || 'default')) + '" pitch="' + xmlEscape(String(req.pitch || 'default')) + '" volume="' + xmlEscape(String(req.volume || 'default')) + '">' + xmlEscape(String(req.text || '')) + '</prosody></voice></speak>';
+    socket.send('Content-Type:application/json; charset=utf-8' + CRLF + 'Path:speech.config' + CRLF + CRLF + JSON.stringify(speechConfig));
+    socket.send('X-RequestId:' + crypto.randomBytes(16).toString('hex') + CRLF + 'Content-Type:application/ssml+xml' + CRLF + 'Path:ssml' + CRLF + CRLF + ssml);
+  });
+}
+async function handle(req) {
+  if (req.op === 'warm') {
+    try {
+      await ensureSocket();
+      armIdle();
+      send({ id: req.id, ok: true, warm: true, connections: connectCount });
+    } catch (e) {
+      send({ id: req.id, ok: false, error: String((e && e.message) || e) });
+    }
+    return;
+  }
+  let lastErr = null;
+  let retries = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const socket = await ensureSocket();
+      const out = await speakOnce(socket, req);
+      if (out.buf.length < 100) throw 'audio too small: ' + out.buf.length;
+      fs.writeFileSync(req.outPath, out.buf);
+      armIdle();
+      send({ id: req.id, ok: true, path: req.outPath, bytes: out.buf.length, ttfb: out.ttfb, total: out.total, retries: retries, connections: connectCount });
+      return;
+    } catch (e) {
+      lastErr = String((e && e.message) || e);
+      closeSocket();
+      if (isHardWorkerError(lastErr)) break;
+      if (attempt === 0) { retries++; continue; }
+    }
+  }
+  armIdle();
+  send({ id: req.id, ok: false, error: lastErr });
+}
+let chain = Promise.resolve();
+function enqueue(req) {
+  chain = chain.then(function () {
+    return handle(req).catch(function (e) {
+      send({ id: req.id, ok: false, error: 'worker internal: ' + String((e && e.message) || e) });
+    });
+  });
+}
+let pendingLine = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', function (chunk) {
+  pendingLine += chunk;
+  let idx;
+  while ((idx = pendingLine.indexOf(LF)) >= 0) {
+    const line = pendingLine.slice(0, idx).trim();
+    pendingLine = pendingLine.slice(idx + 1);
+    if (!line) continue;
+    let req = null;
+    try { req = JSON.parse(line); } catch (e) { continue; }
+    if (req && req.id) enqueue(req);
+  }
+});
+process.stdin.on('end', function () { closeSocket(); process.exit(0); });
+process.on('SIGTERM', function () { closeSocket(); process.exit(0); });

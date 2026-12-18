@@ -1,0 +1,83 @@
+{
+  "name": "@memef1f1y/openchamber-tts-edge",
+  "version": "0.3.0",
+  "description": "OpenChamber 扩展：用 Edge TTS 朗读助手回复（Edge-only MVP）",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "openchamber",
+    "openchamber-extension",
+    "tts",
+    "edge-tts",
+    "read-aloud"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/1624318455/openchamber-tts-edge.git"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=1.22.0"
+    },
+    "contributes": {
+      "panel": {
+        "id": "edge-tts",
+        "name": "Edge 朗读",
+        "icon": "volume-up",
+        "entry": "panel/index.html"
+      },
+      "background": {
+        "entry": "background/index.html"
+      },
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "permissions": {
+          "exec": ["afplay"]
+        }
+      },
+      "sessionEvents": {
+        "events": ["turn-finished"],
+        "content": true
+      },
+      "statusSection": {
+        "entry": "status/index.html",
+        "title": "Edge 朗读",
+        "height": 80
+      },
+      "actions": [
+        {
+          "id": "tts-speak",
+          "label": "朗读这条",
+          "icon": "volume-up",
+          "where": "message",
+          "roles": ["assistant"],
+          "mode": "background"
+        },
+        {
+          "id": "tts-stop",
+          "label": "停止朗读",
+          "where": "message",
+          "roles": ["assistant"],
+          "mode": "background"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "npm run build:panel && npm run build:background && npm run build:status && npm run build:service",
+    "build:panel": "esbuild src/panel/main.js --bundle --format=iife --platform=browser --target=es2022 --outfile=panel/main.js",
+    "build:background": "esbuild src/background/main.js --bundle --format=iife --platform=browser --target=es2022 --outfile=background/main.js",
+    "build:status": "esbuild src/status/main.js --bundle --format=iife --platform=browser --target=es2022 --outfile=status/main.js",
+    "build:service": "esbuild src/service/main.js --bundle --format=esm --platform=node --target=node22 --outfile=service/main.js --loader:.txt=text",
+    "test": "node tests/text-split.test.mjs && node tests/edge-pool.test.mjs && node tests/playback.test.mjs && node tests/smoke.mjs",
+    "check": "node scripts/check.mjs"
+  },
+  "dependencies": {
+    "@openchamber/sdk": "^2.10.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

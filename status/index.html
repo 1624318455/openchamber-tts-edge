@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Edge 朗读 · 播放器</title>
+    <style>
+      :root { color-scheme: light dark; font-family: var(--font-sans, system-ui, sans-serif); font-size: var(--font-size, 13px); }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 8px 10px; color: var(--foreground, #23211d); }
+      .row { display: flex; align-items: center; gap: 8px; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: #9a958c; flex: none; }
+      .dot.on { background: #3e9a63; }
+      .dot.err { background: #c4443c; }
+      .text { flex: 1; min-width: 0; font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .muted { color: var(--muted-foreground, #8a857d); }
+      button { font: inherit; font-size: .78rem; cursor: pointer; color: var(--foreground, #23211d); background: transparent; border: 1px solid var(--border, rgba(127,127,127,.35)); border-radius: 6px; padding: 3px 9px; }
+      button:disabled { opacity: .4; cursor: default; }
+    </style>
+  </head>
+  <body>
+    <div class="row">
+      <span class="dot" id="dot"></span>
+      <span class="text" id="text">空闲</span>
+      <span class="muted" id="progress"></span>
+      <button id="stop" disabled>停止</button>
+    </div>
+    <div class="text muted" id="snippet"></div>
+    <script src="./main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Edge 朗读</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+        font-size: var(--font-size, 14px);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 16px;
+        color: var(--foreground, #23211d);
+        background: var(--background, transparent);
+        line-height: 1.5;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 2px; }
+      .sub { color: var(--muted-foreground, #8a857d); font-size: .82rem; margin-bottom: 14px; }
+      .status { display: inline-flex; align-items: center; gap: 6px; }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: #c98b2e; }
+      .dot.ok { background: #3e9a63; }
+      .dot.bad { background: #c4443c; }
+      .field { display: grid; gap: 4px; margin: 10px 0; font-size: .8rem; color: var(--muted-foreground, #8a857d); }
+      .triple { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      select, button {
+        font: inherit;
+        color: var(--foreground, #23211d);
+        background: var(--card, rgba(127,127,127,.08));
+        border: 1px solid var(--border, rgba(127,127,127,.35));
+        border-radius: 8px;
+        padding: 7px 9px;
+      }
+      select { width: 100%; }
+      button { cursor: pointer; background: var(--primary, #444); color: var(--primary-foreground, #fff); border-color: transparent; }
+      button.ghost { background: transparent; color: var(--foreground, #23211d); border-color: var(--border, rgba(127,127,127,.35)); }
+      button:disabled { opacity: .5; cursor: wait; }
+      .check { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: .88rem; cursor: pointer; }
+      .check input { width: 16px; height: 16px; accent-color: var(--primary, #444); }
+      .info {
+        margin-top: 14px;
+        padding: 10px 12px;
+        border: 1px solid var(--border, rgba(127,127,127,.25));
+        border-radius: 8px;
+        background: var(--card, rgba(127,127,127,.05));
+        font-size: .82rem;
+      }
+      .info div + div { margin-top: 5px; }
+      .label { color: var(--muted-foreground, #8a857d); }
+      #lastText { display: block; margin-top: 3px; max-height: 3em; overflow: hidden; }
+      details { margin-top: 14px; font-size: .82rem; color: var(--muted-foreground, #8a857d); }
+      summary { cursor: pointer; }
+      code { font-family: var(--font-mono, ui-monospace, monospace); }
+    </style>
+  </head>
+  <body>
+    <h1>Edge 朗读</h1>
+    <div class="sub"><span class="status"><span class="dot" id="status-dot"></span><span id="status-text">服务状态检查中…</span></span></div>
+
+    <label class="field">音色
+      <select id="voice"></select>
+    </label>
+    <div class="triple">
+      <label class="field">语速<select id="rate"></select></label>
+      <label class="field">音调<select id="pitch"></select></label>
+      <label class="field">音量<select id="volume"></select></label>
+    </div>
+    <div class="triple">
+      <label class="field">播放倍速<select id="speed"></select></label>
+      <button id="reset" class="ghost" style="align-self:end">恢复默认</button>
+    </div>
+
+    <label class="check"><input type="checkbox" id="autoRead" /> 自动朗读助手回复</label>
+    <button id="preview" class="ghost">试听一句</button>
+
+    <div class="info">
+      <div><span class="label">当前音色：</span><span id="voiceLabel"></span></div>
+      <div><span class="label">进度：</span><span id="progress">空闲</span></div>
+      <div><span class="label">最近朗读：</span><span id="lastText">暂无</span></div>
+      <div id="errorText" class="label"></div>
+    </div>
+
+    <details>
+      <summary>怎么用</summary>
+      <p>在助手回复的 <code>•••</code> 菜单里选「朗读这条」或「停止朗读」；Work Status 面板里有常驻的迷你播放器。</p>
+      <p>打开自动朗读后，每轮助手回复结束时会自动读出来。声音在运行 OpenChamber 的机器上播放；文本会发送给微软 Edge TTS 合成。</p>
+      <p>修改任一项会立即保存，不需要点保存按钮。</p>
+    </details>
+
+    <script src="./main.js"></script>
+  </body>
+</html>
